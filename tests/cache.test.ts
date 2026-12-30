@@ -1,104 +1,105 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import fs from "fs";
-import os from "os";
-import path from "path";
-import { saveToCache, getFromCache } from "../src/cache.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  cacheInfo,
+  clearCache,
+  getFromCache,
+  saveToCache,
+} from "../src/cache.js";
 
-const CACHE_DIR = path.join(os.homedir(), ".fetch-gitignore-cache");
+let home: string;
+let dir: string;
+
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "fg-cache-"));
+  dir = path.join(home, ".fetch-gitignore-cache");
+  vi.spyOn(os, "homedir").mockReturnValue(home);
+  vi.stubEnv("FETCH_GITIGNORE_CACHE_TTL", "");
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  fs.rmSync(home, { recursive: true, force: true });
+});
 
 describe("cache", () => {
-  const testName = `vitest-cache-${Date.now()}`;
-  const testContent = "# Test gitignore content\nnode_modules/\n";
-
-  afterEach(() => {
-    // Clean up test cache files
-    const extensions = ["gitignore", "json"];
-    for (const ext of extensions) {
-      const filePath = path.join(CACHE_DIR, `${testName}.${ext}`);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-    }
-    // Restore env
-    delete process.env.FETCH_GITIGNORE_CACHE_TTL;
+  it("keeps cache reads, writes and cleanup inside the tool directory", () => {
+    const target = path.join(home, "other");
+    fs.mkdirSync(target);
+    const file = path.join(target, "Node.gitignore");
+    fs.writeFileSync(file, "keep");
+    fs.symlinkSync(target, dir, "junction");
+    saveToCache("Node", "ignored");
+    expect(getFromCache("Node")).toBeNull();
+    expect(() => clearCache()).toThrow("Invalid cache directory");
+    expect(fs.readFileSync(file, "utf8")).toBe("keep");
   });
 
-  describe("saveToCache", () => {
-    it("should save content with default .gitignore extension", () => {
-      saveToCache(testName, testContent);
-      const filePath = path.join(CACHE_DIR, `${testName}.gitignore`);
-      expect(fs.existsSync(filePath)).toBe(true);
-      expect(fs.readFileSync(filePath, "utf-8")).toBe(testContent);
+  it("isolates namespaced and root entries and ignores unrelated files", () => {
+    expect(clearCache()).toBe(0);
+    saveToCache("Node", "root");
+    saveToCache("Global/Node", "global");
+    saveToCache("templates-list", '["Node"]', "json");
+    fs.writeFileSync(path.join(dir, "notes.txt"), "keep");
+    fs.writeFileSync(path.join(dir, ".gitignore"), "keep");
+    expect(getFromCache("Node")).toBe("root");
+    expect(getFromCache("Global/Node")).toBe("global");
+    expect(getFromCache("templates-list", "json")).toBe('["Node"]');
+    expect(cacheInfo()).toEqual({
+      directory: dir,
+      count: 3,
+      ttl: 86400,
+      bytes: 18,
     });
-
-    it("should save content with custom extension", () => {
-      saveToCache(testName, '["Node","Python"]', "json");
-      const filePath = path.join(CACHE_DIR, `${testName}.json`);
-      expect(fs.existsSync(filePath)).toBe(true);
-      expect(fs.readFileSync(filePath, "utf-8")).toBe('["Node","Python"]');
-    });
-
-    it("should create the cache directory if it does not exist", () => {
-      // This is inherently tested by running saveToCache on a clean system,
-      // but we verify the directory exists after saving
-      saveToCache(testName, testContent);
-      expect(fs.existsSync(CACHE_DIR)).toBe(true);
-    });
+    expect(clearCache()).toBe(3);
+    expect(clearCache()).toBe(0);
+    expect(fs.readdirSync(dir).sort()).toEqual([".gitignore", "notes.txt"]);
   });
 
-  describe("getFromCache", () => {
-    it("should return cached content when valid", () => {
-      saveToCache(testName, testContent);
-      const result = getFromCache(testName);
-      expect(result).toBe(testContent);
-    });
+  it("never uses input as a directory path", () => {
+    saveToCache("../outside", "content");
+    expect(fs.existsSync(path.join(home, "outside.gitignore"))).toBe(false);
+    expect(getFromCache("../outside")).toBe("content");
+  });
 
-    it("should return null for non-existent cache entry", () => {
-      const result = getFromCache("nonexistent-template-xyz");
-      expect(result).toBeNull();
-    });
+  it("skips both reads and writes when TTL is zero", () => {
+    saveToCache("Node", "old");
+    vi.stubEnv("FETCH_GITIGNORE_CACHE_TTL", "0");
+    saveToCache("Node", "new");
+    expect(getFromCache("Node")).toBeNull();
+    expect(fs.readFileSync(path.join(dir, "Node.gitignore"), "utf8")).toBe(
+      "old",
+    );
+  });
 
-    it("should return null when TTL is set to 0 (caching disabled)", () => {
-      saveToCache(testName, testContent);
-      process.env.FETCH_GITIGNORE_CACHE_TTL = "0";
-      const result = getFromCache(testName);
-      expect(result).toBeNull();
-    });
+  it.each(["-100", "notanumber", "   "])(
+    "defaults invalid TTL %s to one day",
+    (raw) => {
+      vi.stubEnv("FETCH_GITIGNORE_CACHE_TTL", raw);
+      expect(cacheInfo().ttl).toBe(86400);
+    },
+  );
 
-    it("should return content when within custom TTL", () => {
-      saveToCache(testName, testContent);
-      process.env.FETCH_GITIGNORE_CACHE_TTL = "3600"; // 1 hour
-      const result = getFromCache(testName);
-      expect(result).toBe(testContent);
-    });
+  it("honors expiry and refreshes stale entries", () => {
+    expect(getFromCache("unknown")).toBeNull();
+    saveToCache("Node", "old");
+    const past = new Date(Date.now() - 10000);
+    fs.utimesSync(path.join(dir, "Node.gitignore"), past, past);
+    expect(getFromCache("Node")).toBe("old");
+    vi.stubEnv("FETCH_GITIGNORE_CACHE_TTL", "5");
+    expect(getFromCache("Node")).toBeNull();
+    saveToCache("Node", "new");
+    expect(getFromCache("Node")).toBe("new");
+  });
 
-    it("should return null when cache entry has expired", () => {
-      saveToCache(testName, testContent);
-      // Set TTL to 0 seconds to simulate expiration
-      process.env.FETCH_GITIGNORE_CACHE_TTL = "0";
-      const result = getFromCache(testName);
-      expect(result).toBeNull();
-    });
-
-    it("should use default TTL for invalid env values", () => {
-      saveToCache(testName, testContent);
-      process.env.FETCH_GITIGNORE_CACHE_TTL = "notanumber";
-      // Default TTL is 24h, so file just saved should be valid
-      const result = getFromCache(testName);
-      expect(result).toBe(testContent);
-    });
-
-    it("should use default TTL for negative env values", () => {
-      saveToCache(testName, testContent);
-      process.env.FETCH_GITIGNORE_CACHE_TTL = "-100";
-      const result = getFromCache(testName);
-      expect(result).toBe(testContent);
-    });
-
-    it("should retrieve content with custom extension", () => {
-      saveToCache(testName, '["Node"]', "json");
-      const result = getFromCache(testName, "json");
-      expect(result).toBe('["Node"]');
-    });
+  it("tolerates a blocked cache and refuses to clear a non-directory", () => {
+    fs.writeFileSync(dir, "keep");
+    saveToCache("Node", "ignored");
+    expect(getFromCache("Node")).toBeNull();
+    expect(() => clearCache()).toThrow("Invalid cache directory");
+    expect(fs.readFileSync(dir, "utf8")).toBe("keep");
   });
 });

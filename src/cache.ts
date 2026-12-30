@@ -1,68 +1,97 @@
-import fs from "fs";
-import os from "os";
-import path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 
-const CACHE_DIR = path.join(os.homedir(), ".fetch-gitignore-cache");
 const DEFAULT_TTL_SECONDS = 24 * 60 * 60;
+const catalogFiles = new Set(["templates-list.json", "catalog-v2.json"]);
 
-function ensureCacheDir(): void {
-  if (!fs.existsSync(CACHE_DIR)) {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-  }
+function cacheDirectory(): string {
+  return path.join(os.homedir(), ".fetch-gitignore-cache");
 }
 
 function getCacheTTL(): number {
-  const raw = process.env.FETCH_GITIGNORE_CACHE_TTL;
-  const parsed = raw ? Number(raw) : Number.NaN;
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return DEFAULT_TTL_SECONDS;
-  }
-  return Math.floor(parsed);
+  const raw = process.env.FETCH_GITIGNORE_CACHE_TTL?.trim();
+  const seconds = raw ? Number(raw) : NaN;
+  return Number.isFinite(seconds) && seconds >= 0
+    ? Math.floor(seconds)
+    : DEFAULT_TTL_SECONDS;
+}
+
+// Keep legacy root filenames and encode the Global namespace in one path segment.
+function cachePath(name: string, extension: string): string {
+  const key = encodeURIComponent(name).replaceAll("%2B", "+");
+  return path.join(cacheDirectory(), `${key}.${extension}`);
 }
 
 export function saveToCache(
   name: string,
   content: string,
-  extension = "gitignore",
+  extension: "gitignore" | "json" = "gitignore",
 ): void {
-  ensureCacheDir();
-  const filename = extension ? `${name}.${extension}` : name;
-  const filePath = path.join(CACHE_DIR, filename);
-  fs.writeFileSync(filePath, content, "utf-8");
+  if (getCacheTTL() === 0) return;
+  const file = cachePath(name, extension);
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.mkdirSync(cacheDirectory(), { recursive: true });
+    if (!fs.lstatSync(cacheDirectory()).isDirectory()) return;
+    fs.writeFileSync(temporary, content, { flag: "wx" });
+    fs.renameSync(temporary, file);
+  } catch {
+    // A read-only or full cache must not prevent generating a project file.
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // Best effort cleanup.
+    }
+  }
 }
 
 export function getFromCache(
   name: string,
-  extension = "gitignore",
+  extension: "gitignore" | "json" = "gitignore",
 ): string | null {
-  const filename = extension ? `${name}.${extension}` : name;
-  const filePath = path.join(CACHE_DIR, filename);
-
-  if (!fs.existsSync(filePath)) {
-    return null;
-  }
-
   const ttl = getCacheTTL();
-  if (ttl === 0) {
-    try {
-      fs.unlinkSync(filePath);
-    } catch {
+  if (ttl === 0) return null;
+  const file = cachePath(name, extension);
+  try {
+    if (!fs.lstatSync(cacheDirectory()).isDirectory()) return null;
+    const stats = fs.lstatSync(file);
+    if (!stats.isFile() || Date.now() - stats.mtimeMs >= ttl * 1000)
       return null;
-    }
+    return fs.readFileSync(file, "utf8") || null;
+  } catch {
     return null;
   }
+}
 
-  const stats = fs.statSync(filePath);
-  const ageSeconds = (Date.now() - stats.mtimeMs) / 1000;
+function cacheEntries(): string[] {
+  const dir = cacheDirectory();
+  const stats = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!stats) return [];
+  if (!stats.isDirectory()) throw new Error(`Invalid cache directory: ${dir}`);
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        (catalogFiles.has(entry.name) || /^.+\.gitignore$/.test(entry.name)),
+    )
+    .map((entry) => path.join(dir, entry.name));
+}
 
-  if (ageSeconds > ttl) {
-    try {
-      fs.unlinkSync(filePath);
-    } catch {
-      return null;
-    }
-    return null;
-  }
+export function cacheInfo() {
+  const files = cacheEntries();
+  return {
+    directory: cacheDirectory(),
+    ttl: getCacheTTL(),
+    count: files.length,
+    bytes: files.reduce((sum, file) => sum + fs.statSync(file).size, 0),
+  };
+}
 
-  return fs.readFileSync(filePath, "utf-8");
+export function clearCache(): number {
+  const files = cacheEntries();
+  for (const file of files) fs.rmSync(file, { force: true });
+  return files.length;
 }

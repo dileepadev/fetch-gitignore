@@ -47,7 +47,8 @@ Stop manually searching and copy-pasting `.gitignore` content—fetch and save t
 ## 🚀 Features
 
 - **Dynamic Fetching**: Pulls the latest templates directly from the official GitHub repository.
-- **Multiple Templates**: Combine multiple `.gitignore` templates (e.g., `Node`, `Python`, `Visual Studio Code`).
+- **Template discovery**: Search language, operating system and editor templates by name.
+- **Multiple Templates**: Preview and combine templates such as `Node`, `Python` and `Global/VisualStudioCode`.
 - **Caching**: Local caching of templates and list for faster access and offline use.
 - **Safety**: Prevents accidental overwriting of existing `.gitignore` files unless forced.
 - **Append Mode**: Easily add new rules to your existing `.gitignore`.
@@ -56,7 +57,7 @@ Stop manually searching and copy-pasting `.gitignore` content—fetch and save t
 
 ## 📦 Installation
 
-To use `fetch-gitignore` as a global CLI tool, install it via npm:
+The installed CLI requires Node.js 18 or newer and npm 9 or newer. To install it globally, run
 
 ```bash
 npm install -g @dileepadev/fetch-gitignore
@@ -73,11 +74,14 @@ npx @dileepadev/fetch-gitignore add Node
 
 ### 1. List Available Templates
 
-To see all templates available in the official GitHub repository:
+List the root and `Global/` templates from GitHub, or search for a case-insensitive substring.
 
 ```bash
 fetch-gitignore list
+fetch-gitignore search visual
 ```
+
+Search prints one matching name per line. An empty result exits successfully with a message on stderr. If GitHub is unavailable and the cache has expired, the command exits with an error.
 
 ### 2. Add a Template
 
@@ -87,15 +91,21 @@ To create a new `.gitignore` file for your project:
 fetch-gitignore add <TemplateName>
 ```
 
-*Example: `fetch-gitignore add Node`*
+For example, `fetch-gitignore add node` selects `Node`. Exact names take priority. If the input is ambiguous or misspelled, the CLI suggests alternatives and waits for you to run the command again with your choice.
 
 ### 3. Combine Multiple Templates
 
-You can pass multiple template names to merge them into a single `.gitignore` file:
+Preview the rules, check the destination, then generate a file. Sections appear in the order requested, with headings such as `# ===== Node =====` and `# ===== Global/macOS =====`.
 
 ```bash
-fetch-gitignore add Node Python Rust
+fetch-gitignore preview Node Python Global/macOS
+fetch-gitignore add Node Python Global/macOS --dry-run
+fetch-gitignore add Node Python Global/macOS
 ```
+
+`preview` and `add --stdout` emit the same rules, even in a project with an existing `.gitignore`. To pipe rules to another tool, run `fetch-gitignore add node Global/VisualStudioCode --stdout | less`.
+
+`--dry-run` checks the template names and destination. It reports whether the command would create, append, replace or encounter a conflict. A conflict exits with an error. Preview and dry runs may refresh the local cache.
 
 ### 4. Options
 
@@ -104,13 +114,19 @@ fetch-gitignore add Node Python Rust
 | `--dir <path>` | `-d` | Target directory where `.gitignore` will be saved. | `.` |
 | `--append` | `-a` | Append content to an existing `.gitignore` file. | `false` |
 | `--force` | `-f` | Force overwrite an existing `.gitignore` file. | `false` |
-| `--no-cache` | - | Bypass local cache and fetch directly from GitHub. | `false` |
+| `--stdout` | - | Print only generated rules. Incompatible with directory, write and dry-run options. | `false` |
+| `--dry-run` | - | Check the planned operation without writing the project file. | `false` |
+| `--no-cache` | - | Fetch fresh data and update the cache for list, search, preview or add. | `false` |
 | `--help` | `-h` | Display help information. | - |
 | `--version` | `-V` | Display the version number. | - |
+
+Use either `--append` or `--force` when the file exists. The CLI rejects conflicting flags and invalid destinations. For scripts, check the exit status. Successful commands return 0 and failures return a nonzero status with diagnostics on stderr. A failed download leaves the destination intact.
 
 ### 💾 Cache Configuration
 
 Templates and the template list are cached locally (usually in `~/.fetch-gitignore-cache`) for 24 hours.
+
+Run `fetch-gitignore cache info` to see the location, TTL in seconds, entry count and size. Run `fetch-gitignore cache clear` to remove cached templates and catalog data. Both commands work offline.
 
 You can customize the Time-To-Live (TTL) using an environment variable:
 
@@ -119,7 +135,7 @@ You can customize the Time-To-Live (TTL) using an environment variable:
 export FETCH_GITIGNORE_CACHE_TTL=3600
 ```
 
-To disable caching entirely, set it to `0`:
+Set the TTL to `0` to skip cache reads and writes, including refreshes with `--no-cache`.
 
 ```bash
 export FETCH_GITIGNORE_CACHE_TTL=0
@@ -131,7 +147,7 @@ This guide explains how to test `fetch-gitignore` locally before publishing to n
 
 ### 📦 Prerequisites
 
-- Node.js ≥ 18
+- Node.js 20.19+ on the 20.x line or 22.12+ for the development tools. CI also checks the packed CLI on Node.js 18.0.0.
 - npm ≥ 9
 
 Check your version:
@@ -146,7 +162,7 @@ npm -v
 From the project root:
 
 ```bash
-npm install
+npm ci
 ```
 
 Build the TypeScript sources:
@@ -209,7 +225,7 @@ fetch-gitignore add Node --force
 #### Add multiple templates
 
 ```bash
-fetch-gitignore add Node Python React
+fetch-gitignore add Node Python Rust
 ```
 
 #### Specify target directory
@@ -250,13 +266,13 @@ npm pack
 This generates a `.tgz` file like:
 
 ```text
-dileepadev-fetch-gitignore-1.0.2.tgz
+dileepadev-fetch-gitignore-1.1.0.tgz
 ```
 
 Then install it globally:
 
 ```bash
-npm install -g ./dileepadev-fetch-gitignore-1.0.2.tgz
+npm install -g ./dileepadev-fetch-gitignore-1.1.0.tgz
 ```
 
 Now test it as if it were published.
@@ -271,7 +287,7 @@ npm unlink -g @dileepadev/fetch-gitignore
 
 ## 🧪 Running Tests
 
-This project uses [Vitest](https://vitest.dev/) for unit and integration testing.
+Run `npm run build` after editing TypeScript. The [Vitest](https://vitest.dev/) integration tests launch the compiled executable in isolated directories with offline GitHub fixtures.
 
 ### Run All Tests
 
@@ -300,13 +316,14 @@ npm run test:coverage
 | `tests/fileManager.test.ts` | `writeGitignore` | Create, overwrite, append, conflict errors |
 | `tests/cache.test.ts` | `saveToCache`, `getFromCache` | Save/load, TTL logic, env var overrides |
 | `tests/fetcher.test.ts` | `fetchTemplate`, `listTemplates` | Mocked HTTP: success, 404, rate limits, response parsing |
-| `tests/cli.test.ts` | CLI binary | `--help`, `--version`, subcommands, error handling |
+| `tests/templates.test.ts` | Catalog and resolver | Case handling, suggestions, invalid cache entries and refreshes |
+| `tests/cli.test.ts` | CLI binary | Commands, offline use, exit status, output streams and file safety |
 
 ## 🏗️ Architecture
 
 - **TypeScript**: Strict, type-safe codebase compiled to ESM.
 - **Commander.js**: Powering the CLI command and argument parsing.
-- **Node-Fetch**: Used to retrieve template data from GitHub APIs.
+- **Node.js fetch**: Retrieves the catalog and template data from GitHub.
 - **Chalk & Ora**: Creating a beautiful, interactive terminal experience.
 - **File System (fs)**: Reliable management of `.gitignore` files and local caching.
 - **Vitest**: Fast, TypeScript-native test framework for unit and integration tests.

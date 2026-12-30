@@ -1,62 +1,36 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import fs from "fs";
-import path from "path";
+import { describe, it, expect } from "vitest";
+import path from "node:path";
+import os from "node:os";
 import { resolveDirectory, mergeTemplates } from "../src/utils.js";
 
 describe("resolveDirectory", () => {
-  it("should resolve an existing directory to its absolute path", () => {
-    const tmpDir = fs.mkdtempSync(path.join("/tmp", "fg-test-"));
-    try {
-      const result = resolveDirectory(tmpDir);
-      expect(result).toBe(path.resolve(tmpDir));
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true });
-    }
+  it("resolves relative and absolute directories", () => {
+    expect(resolveDirectory(".")).toBe(path.resolve("."));
+    expect(resolveDirectory(os.tmpdir())).toBe(path.resolve(os.tmpdir()));
   });
 
-  it("should throw if the directory does not exist", () => {
-    expect(() => resolveDirectory("/nonexistent/path/abc123")).toThrow(
+  it("distinguishes missing paths and regular files", () => {
+    expect(() => resolveDirectory("missing-directory-abc123")).toThrow(
       "Directory does not exist",
     );
-  });
-
-  it("should resolve relative paths against cwd", () => {
-    // "." always exists
-    const result = resolveDirectory(".");
-    expect(result).toBe(path.resolve("."));
+    expect(() => resolveDirectory("package.json")).toThrow("Not a directory");
   });
 });
 
 describe("mergeTemplates", () => {
-  it("should merge a single template with header", () => {
-    const result = mergeTemplates(["node_modules/"]);
-    expect(result).toContain("# ===== Template 1 =====");
-    expect(result).toContain("node_modules/");
+  const node = { name: "Node", content: "node_modules/\r\n\r\n" };
+  it("names a single section and ends with one newline", () => {
+    expect(mergeTemplates([node])).toBe("# ===== Node =====\nnode_modules/\n");
   });
 
-  it("should merge multiple templates with numbered headers", () => {
-    const result = mergeTemplates(["node_modules/", "*.pyc\n__pycache__/"]);
-    expect(result).toContain("# ===== Template 1 =====");
-    expect(result).toContain("# ===== Template 2 =====");
-    expect(result).toContain("node_modules/");
-    expect(result).toContain("*.pyc");
+  it("preserves patterns, namespaces and order", () => {
+    const editor = { name: "Global/Editor", content: "  spaces\nignore\\ " };
+    expect(mergeTemplates([node, editor])).toBe(
+      "# ===== Node =====\nnode_modules/\n\n# ===== Global/Editor =====\n  spaces\nignore\\ \n",
+    );
   });
 
-  it("should trim whitespace from each template", () => {
-    const result = mergeTemplates(["  \nnode_modules/\n  "]);
-    // The content should be trimmed
-    expect(result).toContain("node_modules/");
-    expect(result).not.toContain("  \nnode_modules/\n  ");
-  });
-
-  it("should return empty string for empty array", () => {
-    const result = mergeTemplates([]);
-    expect(result).toBe("");
-  });
-
-  it("should separate templates with blank lines", () => {
-    const result = mergeTemplates(["a", "b"]);
-    const parts = result.split("\n\n");
-    expect(parts.length).toBeGreaterThanOrEqual(2);
+  it("renders an empty list as an empty string", () => {
+    expect(mergeTemplates([])).toBe("");
   });
 });
