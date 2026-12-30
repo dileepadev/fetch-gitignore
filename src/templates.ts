@@ -1,4 +1,4 @@
-import { getFromCache, saveToCache } from "./cache.js";
+import { cachedTemplateNames, getFromCache, saveToCache } from "./cache.js";
 import {
   fetchTemplate,
   isTemplateName,
@@ -29,12 +29,15 @@ export async function catalog(
   const cached = cache && cachedCatalog(catalogKey);
   if (cached) return cached;
   // Older versions could cache individual templates without ever running list.
-  if (
-    cache &&
-    inputs.length &&
-    inputs.every((name) => isTemplateName(name) && getFromCache(name))
-  ) {
-    return inputs;
+  if (cache && inputs.length) {
+    const available = cachedTemplateNames().filter(isTemplateName);
+    const allCached = inputs.every((input) =>
+      available.some(
+        (name) =>
+          name.toLowerCase() === input.toLowerCase() && getFromCache(name),
+      ),
+    );
+    if (allCached) return available;
   }
   let names: string[];
   try {
