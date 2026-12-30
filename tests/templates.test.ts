@@ -73,7 +73,11 @@ it("reuses the catalog and canonical keys across commands and refreshes on deman
 
 it("supports canonical entries cached before the catalog was introduced", async () => {
   saveToCache("C++", "rules");
-  expect(await resolveTemplates(["C++"], true)).toEqual(["C++"]);
+  saveToCache("Global/macOS", "global rules");
+  expect(await resolveTemplates(["c++", "GLOBAL/MACOS"], true)).toEqual([
+    "C++",
+    "Global/macOS",
+  ]);
   expect(request).not.toHaveBeenCalled();
 });
 

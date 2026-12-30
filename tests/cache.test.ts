@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   cacheInfo,
+  cachedTemplateNames,
   clearCache,
   getFromCache,
   saveToCache,
@@ -26,6 +27,13 @@ afterEach(() => {
 });
 
 describe("cache", () => {
+  it("skips malformed entries when reconstructing names from disk", () => {
+    saveToCache("Global/Node", "global");
+    fs.writeFileSync(path.join(dir, "invalid%.gitignore"), "malformed");
+    expect(cachedTemplateNames()).toEqual(["Global/Node"]);
+    vi.stubEnv("FETCH_GITIGNORE_CACHE_TTL", "0");
+    expect(cachedTemplateNames()).toEqual([]);
+  });
   it("keeps cache reads, writes and cleanup inside the tool directory", () => {
     const target = path.join(home, "other");
     fs.mkdirSync(target);
@@ -35,6 +43,7 @@ describe("cache", () => {
     saveToCache("Node", "ignored");
     expect(getFromCache("Node")).toBeNull();
     expect(() => clearCache()).toThrow("Invalid cache directory");
+    expect(cachedTemplateNames()).toEqual([]);
     expect(fs.readFileSync(file, "utf8")).toBe("keep");
   });
 

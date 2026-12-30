@@ -80,6 +80,27 @@ function cacheEntries(): string[] {
     .map((entry) => path.join(dir, entry.name));
 }
 
+// Directory entries preserve the canonical spelling on case-insensitive filesystems.
+export function cachedTemplateNames(): string[] {
+  if (getCacheTTL() === 0) return [];
+  let entries: string[];
+  try {
+    entries = cacheEntries();
+  } catch {
+    return [];
+  }
+  const names: string[] = [];
+  for (const file of entries) {
+    if (!file.endsWith(".gitignore")) continue;
+    try {
+      names.push(decodeURIComponent(path.basename(file, ".gitignore")));
+    } catch {
+      // Ignore files with invalid percent encoding.
+    }
+  }
+  return names;
+}
+
 export function cacheInfo() {
   const files = cacheEntries();
   return {
