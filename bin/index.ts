@@ -1,111 +1,141 @@
 #!/usr/bin/env node
 
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import chalk from "chalk";
 import ora from "ora";
-import process from "process";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-
-import { fetchTemplate, listTemplates } from "../src/fetcher.js";
-import { writeGitignore } from "../src/fileManager.js";
-import { getFromCache, saveToCache } from "../src/cache.js";
-import { logSuccess, logError } from "../src/logger.js";
+import fs from "node:fs";
+import { cacheInfo, clearCache } from "../src/cache.js";
+import { planWrite, writeGitignore } from "../src/fileManager.js";
+import { logSuccess, logError, logInfo } from "../src/logger.js";
+import {
+  catalog,
+  loadTemplates,
+  resolveTemplates,
+  searchTemplates,
+} from "../src/templates.js";
 import { resolveDirectory, mergeTemplates } from "../src/utils.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const manifest = new URL("../../package.json", import.meta.url);
+const packageJson = JSON.parse(fs.readFileSync(manifest, "utf8"));
 
-const packageJsonPath = fs.existsSync(path.join(__dirname, "../package.json"))
-  ? path.join(__dirname, "../package.json")
-  : path.join(__dirname, "../../package.json");
-
-const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
-
-const program = new Command();
-
-program
+const program = new Command()
   .name("fetch-gitignore")
-  .description("Fetch official .gitignore templates from GitHub")
+  .description(
+    "Fetch GitHub .gitignore templates by name, including Global/<name>",
+  )
   .version(packageJson.version);
 
-program
-  .command("list")
-  .description("List available .gitignore templates")
-  .option("--no-cache", "Bypass local cache and fetch from GitHub", false)
-  .action(async (options: { cache: boolean }) => {
-    const spinner = ora("Fetching available templates...").start();
-    try {
-      let templates: string[];
-      const cached = options.cache
-        ? getFromCache("templates-list", "json")
-        : null;
+function templateCommand(command: string, description: string) {
+  return program
+    .command(command)
+    .description(description)
+    .option("--no-cache", "Bypass cache reads and refresh from GitHub");
+}
 
-      if (cached) {
-        templates = JSON.parse(cached) as string[];
-      } else {
-        templates = await listTemplates();
-        saveToCache("templates-list", JSON.stringify(templates), "json");
-      }
+async function withProgress<T>(
+  message: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const spinner = process.stderr.isTTY ? ora(message).start() : undefined;
+  try {
+    return await work();
+  } finally {
+    spinner?.stop();
+  }
+}
 
-      spinner.stop();
+templateCommand("list", "List root and Global templates").action(
+  async ({ cache }) => {
+    const names = await withProgress("Fetching templates...", () =>
+      catalog(cache),
+    );
+    for (const name of names) console.log(chalk.green(name));
+    logSuccess(`Total templates: ${names.length}`);
+  },
+);
 
-      templates.sort().forEach((template) => {
-        console.log(chalk.green(template));
-      });
+templateCommand(
+  "search <query>",
+  "Find template names containing a case-insensitive term",
+).action(async (query: string, { cache }) => {
+  const matches = searchTemplates(await catalog(cache), query);
+  for (const name of matches) console.log(name);
+  if (!matches.length) console.error("No matching templates.");
+});
 
-      logSuccess(`Total templates: ${templates.length}`);
-    } catch (err: unknown) {
-      spinner.stop();
-      logError(err instanceof Error ? err.message : String(err));
+async function render(inputs: string[], cache: boolean): Promise<string> {
+  const names = await resolveTemplates(inputs, cache);
+  return mergeTemplates(await loadTemplates(names, cache));
+}
+
+templateCommand(
+  "preview <templates...>",
+  "Print combined rules without writing a project file",
+).action(async (inputs: string[], { cache }) => {
+  process.stdout.write(await render(inputs, cache));
+});
+
+type AddOptions = {
+  dir?: string;
+  force?: boolean;
+  append?: boolean;
+  stdout?: boolean;
+  dryRun?: boolean;
+  cache: boolean;
+};
+
+templateCommand("add <templates...>", "Combine templates in the given order")
+  .option("-d, --dir <path>", "Target directory (default: current directory)")
+  .option("-a, --append", "Append to an existing file")
+  .addOption(
+    new Option("-f, --force", "Replace an existing file").conflicts("append"),
+  )
+  .option("--dry-run", "Check the destination and show the planned operation")
+  .addOption(
+    new Option(
+      "--stdout",
+      "Print only the generated rules for piping",
+    ).conflicts(["append", "force", "dir", "dryRun"]),
+  )
+  .action(async (inputs: string[], options: AddOptions) => {
+    if (options.stdout) {
+      process.stdout.write(await render(inputs, options.cache));
+      return;
     }
+    const dir = resolveDirectory(options.dir ?? process.cwd());
+    const plan = planWrite(dir, options);
+    if (options.dryRun) {
+      const names = await resolveTemplates(inputs, options.cache);
+      logInfo(`Would ${plan.action} ${plan.file} using ${names.join(", ")}`);
+      return;
+    }
+    const content = await withProgress("Fetching templates...", () =>
+      render(inputs, options.cache),
+    );
+    writeGitignore(content, dir, options);
+    logSuccess(`.gitignore saved in ${dir}`);
   });
 
-program
-  .command("add <templates...>")
-  .description("Fetch and save one or more templates")
-  .option("-d, --dir <path>", "Target directory", process.cwd())
-  .option("-a, --append", "Append instead of overwrite", false)
-  .option("-f, --force", "Force overwrite if file exists", false)
-  .option("--no-cache", "Bypass local cache and fetch from GitHub", false)
-  .action(
-    async (
-      templates: string[],
-      options: { dir: string; append: boolean; force: boolean; cache: boolean },
-    ) => {
-      const spinner = ora("Fetching template(s)...").start();
+const cache = program
+  .command("cache")
+  .description("Manage cached templates and catalog");
+cache
+  .command("info")
+  .description("Show cache location, TTL, entry count and size")
+  .action(() => {
+    const { directory, ttl, count, bytes } = cacheInfo();
+    console.log(
+      `Directory: ${directory}\nTTL: ${ttl} seconds\nEntries: ${count}\nSize: ${bytes} bytes`,
+    );
+  });
+cache
+  .command("clear")
+  .description("Remove cached templates and catalog")
+  .action(() => logSuccess(`Cleared ${clearCache()} cache entries.`));
 
-      try {
-        const targetDir = resolveDirectory(options.dir);
-        const contents: string[] = [];
-
-        for (const template of templates) {
-          let content = options.cache ? getFromCache(template) : null;
-
-          if (!content) {
-            content = await fetchTemplate(template);
-            saveToCache(template, content);
-          }
-
-          contents.push(content);
-        }
-
-        spinner.text = "Writing .gitignore...";
-
-        const merged = mergeTemplates(contents);
-        writeGitignore(merged, targetDir, {
-          append: options.append,
-          force: options.force,
-        });
-
-        spinner.stop();
-        logSuccess(`.gitignore saved in ${targetDir}`);
-      } catch (err: unknown) {
-        spinner.stop();
-        logError(err instanceof Error ? err.message : String(err));
-      }
-    },
-  );
-
-program.parse(process.argv);
+try {
+  await program.parseAsync();
+} catch (error) {
+  logError(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

@@ -1,3 +1,4 @@
+import os from "node:os";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "fs";
 import path from "path";
@@ -7,7 +8,7 @@ describe("writeGitignore", () => {
   let tmpDir: string;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join("/tmp", "fg-fm-test-"));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fg-fm-test-"));
   });
 
   afterEach(() => {
@@ -57,6 +58,16 @@ describe("writeGitignore", () => {
   it("should use default options when none provided", () => {
     writeGitignore("content", tmpDir);
     expect(fs.existsSync(path.join(tmpDir, ".gitignore"))).toBe(true);
+  });
+
+  it("rejects conflicting flags and non-file targets", () => {
+    expect(() =>
+      writeGitignore("rules", tmpDir, { append: true, force: true }),
+    ).toThrow("Choose either");
+    fs.mkdirSync(path.join(tmpDir, ".gitignore"));
+    expect(() => writeGitignore("rules", tmpDir, { force: true })).toThrow(
+      "Expected a regular file",
+    );
   });
 
   it("should prepend a newline when appending to existing file", () => {

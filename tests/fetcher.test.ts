@@ -1,180 +1,114 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchTemplate, listTemplates } from "../src/fetcher.js";
 
-// Mock node-fetch
-vi.mock("node-fetch", () => {
-  const mockFetch = vi.fn();
-  return { default: mockFetch };
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
-import fetch from "node-fetch";
-const mockFetch = vi.mocked(fetch);
-
-function createMockResponse(options: {
-  ok?: boolean;
-  status?: number;
-  body?: string;
-  json?: unknown;
-  headers?: Record<string, string>;
-}) {
-  const { ok = true, status = 200, body = "", json, headers = {} } = options;
-  return {
-    ok,
-    status,
-    headers: {
-      get: (name: string) => headers[name] ?? null,
-    },
-    text: vi.fn().mockResolvedValue(body),
-    json: vi.fn().mockResolvedValue(json),
-  } as unknown as ReturnType<typeof fetch> extends Promise<infer R>
-    ? R
-    : never;
+function mockResponse(status: number, headers: Record<string, string> = {}) {
+  vi.stubGlobal("fetch", async () => new Response("", { status, headers }));
 }
 
 describe("fetchTemplate", () => {
-  beforeEach(() => {
-    mockFetch.mockReset();
+  it.each(["Node", "Global/macOS", "C++"])(
+    "fetches %s from the correct path",
+    async (name) => {
+      const request = vi.fn().mockResolvedValue(new Response("*.log\n"));
+      vi.stubGlobal("fetch", request);
+      expect(await fetchTemplate(name)).toBe("*.log\n");
+      expect(request.mock.calls[0][0]).toBe(
+        `https://raw.githubusercontent.com/github/gitignore/main/${name.replaceAll("+", "%2B")}.gitignore`,
+      );
+    },
+  );
+
+  it.each([
+    [404, 'Template "Node" not found.'],
+    [403, "denied access"],
+    [401, "denied access"],
+    [500, "HTTP 500"],
+    [429, "rate limit exceeded"],
+    [200, "Empty template"],
+  ] as const)("handles HTTP %i", async (status, message) => {
+    mockResponse(status);
+    await expect(fetchTemplate("Node")).rejects.toThrow(message);
   });
 
-  it("should return template content for a valid template name", async () => {
-    const templateContent = "node_modules/\n.env\n";
-    mockFetch.mockResolvedValue(
-      createMockResponse({ body: templateContent }) as any,
-    );
-
-    const result = await fetchTemplate("Node");
-    expect(result).toBe(templateContent);
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://raw.githubusercontent.com/github/gitignore/main/Node.gitignore",
-    );
+  it("distinguishes permission errors from rate limits with quota remaining", async () => {
+    mockResponse(403, {
+      "x-ratelimit-remaining": "12",
+      "x-ratelimit-reset": "1234",
+    });
+    await expect(fetchTemplate("Node")).rejects.toThrow("denied access");
   });
 
-  it("should throw when template is not found (404)", async () => {
-    mockFetch.mockResolvedValue(
-      createMockResponse({ ok: false, status: 404 }) as any,
-    );
-
-    await expect(fetchTemplate("NonExistent")).rejects.toThrow(
-      'Template "NonExistent" not found.',
-    );
+  it("reports a valid reset time or Retry-After", async () => {
+    const reset = String(Math.ceil(Date.now() / 1000) + 90);
+    mockResponse(403, {
+      "x-ratelimit-reset": reset,
+      "x-ratelimit-remaining": "0",
+    });
+    await expect(fetchTemplate("Node")).rejects.toThrow("in 2 minute");
+    mockResponse(429, { "retry-after": "30" });
+    await expect(fetchTemplate("Node")).rejects.toThrow("in 1 minute");
   });
 
-  it("should throw rate limit error on 403 with reset header", async () => {
-    const futureTime = Math.floor(Date.now() / 1000) + 120; // 2 minutes from now
-    mockFetch.mockResolvedValue(
-      createMockResponse({
-        ok: false,
-        status: 403,
-        headers: { "x-ratelimit-reset": String(futureTime) },
-      }) as any,
-    );
+  it.each(["invalid", "0", "100"])(
+    "omits unusable retry timing %s",
+    async (reset) => {
+      mockResponse(429, { "x-ratelimit-reset": reset });
+      await expect(fetchTemplate("Node")).rejects.toThrow(
+        /^GitHub API rate limit exceeded\.$/,
+      );
+    },
+  );
 
+  it("reports network failures", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     await expect(fetchTemplate("Node")).rejects.toThrow(
-      "GitHub API rate limit exceeded",
+      "Network error contacting GitHub: offline",
     );
   });
 
-  it("should throw rate limit error on 429 with reset header", async () => {
-    const futureTime = Math.floor(Date.now() / 1000) + 300;
-    mockFetch.mockResolvedValue(
-      createMockResponse({
-        ok: false,
-        status: 429,
-        headers: { "x-ratelimit-reset": String(futureTime) },
-      }) as any,
-    );
-
-    await expect(fetchTemplate("Node")).rejects.toThrow(
-      "GitHub API rate limit exceeded",
-    );
-  });
-
-  it("should throw generic error on 403 without reset header", async () => {
-    mockFetch.mockResolvedValue(
-      createMockResponse({ ok: false, status: 403 }) as any,
-    );
-
-    await expect(fetchTemplate("Node")).rejects.toThrow(
-      'Template "Node" not found.',
+  it("rejects path segments outside the catalog", async () => {
+    await expect(fetchTemplate("../Node")).rejects.toThrow(
+      "Invalid template name",
     );
   });
 });
 
 describe("listTemplates", () => {
-  beforeEach(() => {
-    mockFetch.mockReset();
+  it("combines sorted root and Global file names and skips duplicates and invalid entries", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(
+        url.endsWith("/Global")
+          ? [{ name: "macOS.gitignore" }, { name: "Node.gitignore" }]
+          : [
+              { name: "Node.gitignore" },
+              { name: "Node.gitignore" },
+              { name: "C++.gitignore" },
+              { name: "README.md" },
+              { name: "../x.gitignore" },
+              { name: "Global" },
+              null,
+            ],
+      ),
+    );
+    expect(await listTemplates()).toEqual([
+      "C++",
+      "Global/Node",
+      "Global/macOS",
+      "Node",
+    ]);
   });
 
-  it("should return a list of template names", async () => {
-    const apiResponse = [
-      { name: "Node.gitignore" },
-      { name: "Python.gitignore" },
-      { name: "README.md" },
-      { name: "Rust.gitignore" },
-    ];
-    mockFetch.mockResolvedValue(
-      createMockResponse({ json: apiResponse }) as any,
-    );
-
-    const result = await listTemplates();
-    expect(result).toEqual(["Node", "Python", "Rust"]);
+  it("reports malformed responses", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({}));
+    await expect(listTemplates()).rejects.toThrow("Unexpected response format");
   });
 
-  it("should filter out non-.gitignore files", async () => {
-    const apiResponse = [
-      { name: "Node.gitignore" },
-      { name: "LICENSE" },
-      { name: "Global" },
-    ];
-    mockFetch.mockResolvedValue(
-      createMockResponse({ json: apiResponse }) as any,
-    );
-
-    const result = await listTemplates();
-    expect(result).toEqual(["Node"]);
-  });
-
-  it("should return empty array when no .gitignore files exist", async () => {
-    mockFetch.mockResolvedValue(
-      createMockResponse({ json: [{ name: "README.md" }] }) as any,
-    );
-
-    const result = await listTemplates();
-    expect(result).toEqual([]);
-  });
-
-  it("should throw if API returns non-array", async () => {
-    mockFetch.mockResolvedValue(
-      createMockResponse({ json: { message: "Not found" } }) as any,
-    );
-
-    await expect(listTemplates()).rejects.toThrow(
-      "Unexpected response format from GitHub API.",
-    );
-  });
-
-  it("should throw on API failure", async () => {
-    mockFetch.mockResolvedValue(
-      createMockResponse({ ok: false, status: 500 }) as any,
-    );
-
-    await expect(listTemplates()).rejects.toThrow(
-      "Failed to fetch template list from GitHub.",
-    );
-  });
-
-  it("should throw rate limit error on 429", async () => {
-    const futureTime = Math.floor(Date.now() / 1000) + 60;
-    mockFetch.mockResolvedValue(
-      createMockResponse({
-        ok: false,
-        status: 429,
-        headers: { "x-ratelimit-reset": String(futureTime) },
-      }) as any,
-    );
-
-    await expect(listTemplates()).rejects.toThrow(
-      "GitHub API rate limit exceeded",
-    );
+  it("propagates catalog request failures", async () => {
+    mockResponse(503);
+    await expect(listTemplates()).rejects.toThrow("HTTP 503");
   });
 });
