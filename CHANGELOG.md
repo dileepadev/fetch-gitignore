@@ -9,21 +9,25 @@ Changes are organized into the following categories:
 - **Fixed:** Bug fixes that resolve issues or correct unintended behavior.
 - **Removed:** Features or components that have been removed from the project.
 
-## [Unreleased] - v1.1.0
+## [Unreleased]
 
-### Added
+- Changes for the next release are available in development branches.
+
+## [1.1.0] - 2026-12-31
+
+### Added - v1.1.0
 
 - Search the catalog with `search`, preview combined rules with `preview`, and include editor and OS templates with `Global/<name>`.
 - Resolve names case-insensitively and suggest close matches for typos.
 - Use `add --stdout` for pipelines and `add --dry-run` to check the planned operation.
 - Inspect or clear cached data with `cache info` and `cache clear`.
 
-### Changed
+### Changed - v1.1.0
 
 - Generated sections now identify each template by its canonical name in input order.
 - Scripts can detect failures through a nonzero exit status. Errors go to stderr.
 
-### Fixed
+### Fixed - v1.1.0
 
 - Restore default cache reads, refresh on `--no-cache`, and skip reads and writes when the TTL is zero.
 - Distinguish missing templates, rate limits, permission failures, HTTP errors and network failures.
@@ -71,7 +75,8 @@ Changes are organized into the following categories:
 <!-- v1.0.0 -->
 <!-- v0.0.1 -->
 
-[Unreleased]: https://github.com/dileepadev/fetch-gitignore/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/dileepadev/fetch-gitignore/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/dileepadev/fetch-gitignore/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.2
 [1.0.1]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.1
 [1.0.0]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.0
