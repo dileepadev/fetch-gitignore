@@ -13,7 +13,7 @@ Changes are organized into the following categories:
 
 - Changes for the next release are available in development branches.
 
-## [1.1.0] - 2026-12-31
+## [v1.1.0] - 2026-12-31
 
 ### Added - v1.1.0
 
@@ -34,19 +34,19 @@ Changes are organized into the following categories:
 - Reject conflicting flags and invalid destinations before writing.
 - Restore Node.js 18 runtime compatibility and align the scoped package and lockfile metadata.
 
-## [1.0.2] - 2026-02-21
+## [v1.0.2] - 2026-02-21
 
 ### Fixed - v1.0.2
 
 - Read CLI version dynamically from `package.json` instead of using a hardcoded string.
 
-## [1.0.1] - 2026-02-21
+## [v1.0.1] - 2026-02-21
 
 ### Fixed - v1.0.1
 
 - Bump version to 1.0.1 for safe republishing after accidental npm unpublish of v1.0.0.
 
-## [1.0.0] - 2026-02-21
+## [v1.0.0] - 2026-02-21
 
 ### Added - v1.0.0
 
@@ -72,11 +72,13 @@ Changes are organized into the following categories:
 <!-- Unreleased -->
 <!-- v2.0.0 -->
 <!-- v1.1.0 -->
+<!-- v1.0.2 -->
+<!-- v1.0.1 -->
 <!-- v1.0.0 -->
 <!-- v0.0.1 -->
 
-[Unreleased]: https://github.com/dileepadev/fetch-gitignore/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/dileepadev/fetch-gitignore/compare/v1.0.2...v1.1.0
-[1.0.2]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.2
-[1.0.1]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.1
-[1.0.0]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.0
+[Unreleased]: https://github.com/dileepadev/fetch-gitignore/branches
+[v1.0.0]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.0
+[v1.0.1]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.1
+[v1.0.2]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.0.2
+[v1.1.0]: https://github.com/dileepadev/fetch-gitignore/releases/tag/v1.1.0
