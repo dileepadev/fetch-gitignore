@@ -147,7 +147,7 @@ This guide explains how to test `fetch-gitignore` locally before publishing to n
 
 ### 📦 Prerequisites
 
-- Node.js 20.19+ on the 20.x line or 22.12+ for the development tools. CI also checks the packed CLI on Node.js 18.0.0.
+- Node.js 22.12+, 24 or 26+ for the development tools. CI also checks the packed CLI on Node.js 18.0.0 and 20.
 - npm ≥ 9
 
 Check your version:
