@@ -4,3 +4,18 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      development:
+        dependency-type: development
+    ignore:
+      # Newer majors need Node.js 20 or 22. The CLI supports Node.js 18.
+      - dependency-name: chalk
+        update-types: ["version-update:semver-major"]
+      - dependency-name: commander
+        update-types: ["version-update:semver-major"]
+      - dependency-name: ora
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
